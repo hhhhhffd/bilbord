@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Билборд</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        /* canvas билборда — масштабируется через JS */
+        body.billboard {
+            width: 100vw;
+            height: 100vh;
+        }
+    </style>
+</head>
+<body class="billboard">
+
+    <!-- Обёртка 1152×576 — масштабируется через JS под любой экран -->
+    <div id="bb-canvas" style="
+        width:1152px; height:576px;
+        position:relative; overflow:hidden;
+        flex-shrink:0; background:#000;
+    ">
+
+    <!-- ===== ЭКРАН ВИДЕО ===== -->
+    <div id="video-screen" class="screen hidden">
+        <video id="video-player" muted playsinline autoplay></video>
+        <!-- Скрытый буфер для предзагрузки следующего видео (preload=none — грузим сами) -->
+        <video id="video-buffer" muted preload="none"
+               style="display:none;position:absolute;pointer-events:none;"></video>
+    </div>
+
+    <!-- Оверлей «Нажмите для запуска» — появляется только если браузер заблокировал autoplay -->
+    <div id="autoplay-overlay" style="
+        display:none; position:fixed; inset:0;
+        background:rgba(0,0,0,.88);
+        justify-content:center; align-items:center;
+        flex-direction:column; gap:24px;
+        cursor:pointer; z-index:9999;
+        font-family:sans-serif; color:#fff; text-align:center;
+    " onclick="onAutoplayClick()">
+        <div style="font-size:80px; line-height:1">▶</div>
+        <div style="font-size:28px; font-weight:600">Нажмите для запуска</div>
+        <div style="font-size:16px; opacity:.6">Браузер требует действия пользователя</div>
+    </div>
+
+    <!-- ===== ЭКРАН ПОГОДЫ (iframe → static/weather.html) ===== -->
+    <div id="weather-screen" class="screen hidden">
+        <iframe src="/static/weather.html"
+                style="width:1152px;height:576px;border:none;display:block"
+                title="Погода"></iframe>
+    </div>
+
+    </div><!-- /bb-canvas -->
+
+<script>
+// ============================================================
+// БИЛБОРД — логика воспроизведения очереди
+// ============================================================
+
+// ----------------------------------------------------------------
+// Масштабирование canvas под размер экрана
+// ----------------------------------------------------------------
+
+/**
+ * Масштабирует canvas 1152×576 пропорционально под текущий viewport.
+ * При фулл-скрин в Safari (или любом браузере) заполняет весь экран.
+ */
+function scaleToViewport() {
+    const s = Math.min(window.innerWidth / 1152, window.innerHeight / 576);
+    const canvas = document.getElementById('bb-canvas');
+    canvas.style.transform       = `scale(${s})`;
+    canvas.style.transformOrigin = 'center center';
+}
+
+// ----------------------------------------------------------------
+// Глобальное состояние
+// ----------------------------------------------------------------
+let config      = { weather_duration: 30, location: { lat: 49.95, lon: 82.63 }, queue: [] };
+let queueIndex  = 0;
+let weatherTimer = null; // таймер показа экрана погоды
+
+// ----------------------------------------------------------------
+// Конфигурация
+// ----------------------------------------------------------------
+
+/**
+ * Загружает конфигурацию очереди с сервера (/api/config).
+ */
+async function loadConfig() {
+    try {
+        const resp = await fetch('/api/config');
+        config = await resp.json();
+    } catch (e) {
+        console.error('Ошибка загрузки конфига:', e);
+    }
+}
+
+// ----------------------------------------------------------------
+// Логика очереди
+// ----------------------------------------------------------------
+
+// Таймер отложенной предзагрузки следующего видео
+let preloadTimer = null;
+
+/**
+ * Предзагружает следующий видеофайл из очереди в скрытый буфер.
+ * Запускается с задержкой 6 сек чтобы не конкурировать с текущим видео за bandwidth.
+ * Пропускает если следующее видео — тот же файл что сейчас играет.
+ */
+function preloadNextVideo() {
+    clearTimeout(preloadTimer);
+    if (!config.queue?.length) return;
+
+    const len = config.queue.length;
+    // Ищем ближайший следующий элемент типа video
+    for (let i = 1; i <= len; i++) {
+        const item = config.queue[(queueIndex + i) % len];
+        if (item.type !== 'video') continue;
+
+        const player = document.getElementById('video-player');
+        const nextUrl = `/media/videos/${encodeURIComponent(item.filename)}`;
+
+        // Не грузим повторно тот же файл — он уже в кэше браузера
+        if (player.src.endsWith(encodeURIComponent(item.filename))) break;
+
+        // Откладываем загрузку: даём player'у буферизировать первые секунды
+        preloadTimer = setTimeout(() => {
+            const buf = document.getElementById('video-buffer');
+            buf.src = nextUrl;
+            buf.load();
+        }, 6_000);
+        break;
+    }
+}
+
+/**
+ * Показывает оверлей «Нажмите для запуска» при блокировке autoplay.
+ */
+function showAutoplayOverlay() {
+    const ov = document.getElementById('autoplay-overlay');
+    ov.style.display = 'flex';
+}
+
+/**
+ * Обработчик клика по оверлею — скрывает оверлей и запускает воспроизведение.
+ * После первого взаимодействия браузер разрешает autoplay.
+ */
+function onAutoplayClick() {
+    const ov = document.getElementById('autoplay-overlay');
+    ov.style.display = 'none';
+    const player = document.getElementById('video-player');
+    player.play().catch(err => {
+        console.error('play() после клика:', err);
+        setTimeout(nextItem, 500);
+    });
+}
+
+/** Скрывает все экраны (видео и погода). */
+function hideAllScreens() {
+    clearTimeout(preloadTimer);  // отменяем отложенную предзагрузку при смене экрана
+    document.getElementById('autoplay-overlay').style.display = 'none';
+    document.getElementById('video-screen').classList.add('hidden');
+    document.getElementById('weather-screen').classList.add('hidden');
+}
+
+/**
+ * Переходит к следующему элементу очереди.
+ * Вызывается после завершения видео или истечения таймера погоды.
+ */
+function nextItem() {
+    if (!config.queue?.length) {
+        setTimeout(() => loadConfig().then(() => {
+            if (config.queue?.length) { queueIndex = 0; playCurrentItem(); }
+        }), 5000);
+        return;
+    }
+    queueIndex = (queueIndex + 1) % config.queue.length;
+    playCurrentItem();
+}
+
+/**
+ * Запускает воспроизведение текущего элемента очереди.
+ * Поддерживаемые типы: 'video', 'weather'.
+ */
+function playCurrentItem() {
+    if (!config.queue?.length) { showEmptyState(); return; }
+
+    const item = config.queue[queueIndex];
+    hideAllScreens();
+
+    if (item.type === 'video') {
+        playVideo(item.filename);
+    } else if (item.type === 'weather') {
+        showWeather();
+    } else {
+        console.warn('Неизвестный тип элемента:', item.type);
+        setTimeout(nextItem, 100);
+    }
+}
+
+/**
+ * Воспроизводит видеофайл.
+ * При ошибке загрузки или недоступности файла — переходит к следующему элементу.
+ * @param {string} filename — имя файла из media/videos/
+ */
+function playVideo(filename) {
+    const screen = document.getElementById('video-screen');
+    const player = document.getElementById('video-player');
+
+    player.onended = null;
+    player.onerror = null;
+
+    player.onended = () => nextItem();
+    player.onerror = () => {
+        console.warn(`Не удалось воспроизвести: ${filename}`);
+        setTimeout(nextItem, 300);
+    };
+
+    player.src = `/media/videos/${encodeURIComponent(filename)}`;
+    screen.classList.remove('hidden');
+    player.load();
+    player.play().catch(err => {
+        if (err.name === 'NotAllowedError') {
+            // Браузер заблокировал autoplay — показываем оверлей, НЕ переходим к следующему
+            console.warn('Autoplay заблокирован — ожидаем клика пользователя');
+            showAutoplayOverlay();
+        } else {
+            console.error('Ошибка play():', err);
+            setTimeout(nextItem, 1000);
+        }
+    });
+    // Начинаем предзагрузку следующего видео пока играет текущее
+    preloadNextVideo();
+}
+
+/**
+ * Показывает iframe с экраном погоды на время weather_duration секунд.
+ * После истечения времени переходит к следующему элементу.
+ */
+function showWeather() {
+    document.getElementById('weather-screen').classList.remove('hidden');
+
+    clearTimeout(weatherTimer);
+    const ms = (config.weather_duration ?? 30) * 1000;
+    weatherTimer = setTimeout(nextItem, ms);
+    // Предзагружаем следующее видео пока показывается погода
+    preloadNextVideo();
+}
+
+/**
+ * Показывает заглушку при пустой очереди.
+ */
+function showEmptyState() {
+    hideAllScreens();
+    document.body.style.background = '#0a0a0a';
+    if (!document.getElementById('empty-state-el')) {
+        const el = document.createElement('div');
+        el.id = 'empty-state-el';
+        el.style.cssText = `position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
+            color:#333;text-align:center;font-family:sans-serif;`;
+        el.innerHTML = `<div style="font-size:52px;margin-bottom:16px">📋</div>
+            <div style="font-size:26px;color:#444">Очередь пуста</div>
+            <div style="font-size:15px;margin-top:10px;color:#333">
+                Настройте очередь в
+                <a href="/admin" style="color:#4fc3f7">админ-панели</a>
+            </div>`;
+        document.body.appendChild(el);
+    }
+}
+
+// ----------------------------------------------------------------
+// Инициализация
+// ----------------------------------------------------------------
+
+/**
+ * Точка входа. Загружает конфиг и запускает воспроизведение очереди.
+ */
+async function init() {
+    // Масштабирование — сразу и при ресайзе
+    scaleToViewport();
+    window.addEventListener('resize', scaleToViewport);
+
+    // WebSocket — подключаемся к серверу для живых обновлений
+    connectWS();
+
+    await loadConfig();
+
+    if (config.queue?.length) {
+        queueIndex = 0;
+        playCurrentItem();
+    } else {
+        showEmptyState();
+        setInterval(async () => {
+            await loadConfig();
+            if (config.queue?.length) {
+                const stub = document.getElementById('empty-state-el');
+                if (stub) stub.remove();
+                document.body.style.background = '';
+                queueIndex = 0;
+                playCurrentItem();
+            }
+        }, 10_000);
+    }
+}
+
+// ----------------------------------------------------------------
+// WebSocket — живые обновления без перезагрузки страницы
+// ----------------------------------------------------------------
+
+/**
+ * Подключается к WebSocket-серверу.
+ * При получении 'config_updated' — перезагружает конфиг и перезапускает очередь.
+ * При обрыве соединения — переподключается через 3 секунды.
+ */
+function connectWS() {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws    = new WebSocket(`${proto}://${location.host}/ws`);
+
+    ws.onopen = () => {
+        console.log('WS подключён');
+        // Пингуем сервер каждые 25 сек, чтобы соединение не закрылось
+        ws._ping = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) ws.send('ping');
+        }, 25_000);
+    };
+
+    ws.onmessage = async (e) => {
+        if (e.data === 'config_updated') {
+            console.log('Конфиг обновлён — применяю без перезагрузки');
+            await loadConfig();
+            // Перезагружаем iframe погоды чтобы применить новые координаты/часовой пояс
+            const wframe = document.querySelector('#weather-screen iframe');
+            const iframeSrc = wframe.src;
+            wframe.src = '';
+            wframe.src = iframeSrc;
+            // Останавливаем текущий элемент и перезапускаем очередь с начала
+            clearTimeout(weatherTimer);
+            const player = document.getElementById('video-player');
+            player.pause();
+            player.src = '';
+            queueIndex = 0;
+            const stub = document.getElementById('empty-state-el');
+            if (stub) stub.remove();
+            document.body.style.background = '';
+            hideAllScreens();
+            if (config.queue?.length) {
+                playCurrentItem();
+            } else {
+                showEmptyState();
+            }
+        }
+    };
+
+    ws.onclose = () => {
+        clearInterval(ws._ping);
+        console.log('WS отключён — переподключение через 3с');
+        setTimeout(connectWS, 3_000);
+    };
+
+    ws.onerror = () => ws.close();
+}
+
+window.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>

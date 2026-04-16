@@ -1,0 +1,54 @@
+version: '3.8'
+
+services:
+  billboard:
+    build: .
+    container_name: billboard
+    ports:
+      - "8000:8000"
+    volumes:
+      # Видеофайлы — постоянное хранилище на хосте
+      - ./media/videos:/app/media/videos
+      # GIF-иконки погоды — пользователь кладёт файлы сам
+      - ./static/weather-icons:/app/static/weather-icons
+      # Конфигурация — сохраняется между перезапусками
+      - ./config.json:/app/config.json
+      # Учётные данные администратора — сохраняются между перезапусками
+      - ./credentials.json:/app/credentials.json
+    restart: unless-stopped
+    environment:
+      - PYTHONUNBUFFERED=1
+
+  # -----------------------------------------------------------------------
+  # Cloudflare Tunnel — бесплатная временная ссылка (без токена)
+  # Запуск: docker compose --profile tunnel up
+  # Ссылка появится в логах контейнера cloudflared
+  # -----------------------------------------------------------------------
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared
+    profiles: [tunnel]
+    command: tunnel --no-autoupdate run --url http://billboard:8000
+    depends_on:
+      - billboard
+    restart: unless-stopped
+    network_mode: service:billboard
+
+  # -----------------------------------------------------------------------
+  # Cloudflare Tunnel — кастомный домен (нужен токен)
+  # 1. Зайди в Cloudflare Dashboard → Zero Trust → Networks → Tunnels
+  # 2. Создай туннель, скопируй токен
+  # 3. Вставь токен в .env: CLOUDFLARE_TUNNEL_TOKEN=eyJ...
+  # Запуск: docker compose --profile tunnel-token up
+  # -----------------------------------------------------------------------
+  cloudflared-token:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared-token
+    profiles: [tunnel-token]
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - billboard
+    restart: unless-stopped
+    network_mode: service:billboard

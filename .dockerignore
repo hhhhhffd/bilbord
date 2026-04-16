@@ -1,0 +1,34 @@
+# Кэш Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Виртуальные окружения
+venv/
+.venv/
+env/
+
+# Медиафайлы — монтируются как volume, не нужны в образе
+media/
+
+# Секреты — не должны попасть в образ
+.env
+credentials.json
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# macOS
+.DS_Store
+
+# Логи
+*.log

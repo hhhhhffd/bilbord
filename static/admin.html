@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Администрирование — Билборд</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="admin">
+
+<!-- ===== ШАПКА ===== -->
+<header class="admin-header">
+    <h1>🖥️ Управление билбордом</h1>
+    <div style="display:flex;gap:16px;align-items:center">
+        <a href="/" target="_blank">→ Открыть экран билборда</a>
+        <button class="btn btn-secondary" style="font-size:13px;padding:6px 12px" onclick="logout()">Выйти</button>
+    </div>
+</header>
+
+<!-- ===== ОСНОВНОЙ КОНТЕНТ ===== -->
+<div class="admin-content">
+
+    <!-- ===== 1. ДОСТУПНЫЕ ВИДЕО ===== -->
+    <div class="admin-section">
+        <div class="section-title">
+            🎬 Доступные видео
+        </div>
+        <div id="video-list" class="video-list">
+            <div class="empty-state">
+                <div class="empty-icon">📂</div>
+                <div>Нет загруженных видео</div>
+            </div>
+        </div>
+        <div style="margin-top:12px">
+            <button class="btn btn-weather" onclick="addWeatherToQueue()">
+                🌤️ Добавить блок погоды
+            </button>
+        </div>
+    </div>
+
+    <!-- ===== 2. ОЧЕРЕДЬ ВОСПРОИЗВЕДЕНИЯ ===== -->
+    <div class="admin-section">
+        <div class="section-title">
+            📋 Очередь воспроизведения
+            <button class="btn btn-primary" style="margin-left:auto" onclick="saveQueue()">
+                💾 Сохранить очередь
+            </button>
+            <button class="btn btn-danger" style="font-size:12px;padding:5px 10px" onclick="clearQueue()">
+                🗑️ Очистить
+            </button>
+        </div>
+        <div id="queue-list" class="queue-list">
+            <div class="empty-state">
+                <div class="empty-icon">📋</div>
+                <div>Очередь пуста</div>
+                <div style="font-size:11px">Добавьте видео или блок погоды</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== 3. ПРЕВЬЮ ОЧЕРЕДИ ===== -->
+    <div class="admin-section full-width">
+        <div class="section-title">👁️ Превью очереди</div>
+        <div id="queue-preview" class="queue-preview">
+            <div class="empty-state" style="width:100%">
+                <div>Очередь пуста</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== 4. ЗАГРУЗКА ВИДЕО ===== -->
+    <div class="admin-section">
+        <div class="section-title">⬆️ Загрузка видео</div>
+        <div class="upload-form">
+            <label class="file-label" id="file-label" for="file-input">
+                📁 Выберите MP4-файл для загрузки
+            </label>
+            <input type="file" id="file-input" accept=".mp4,.webm,.ogg,.mov"
+                   onchange="handleFileSelect(this)">
+
+            <div class="upload-progress" id="upload-progress">
+                <div class="upload-progress-bar" id="upload-progress-bar"></div>
+            </div>
+
+            <button class="btn btn-primary" id="upload-btn"
+                    onclick="uploadVideo()" disabled>
+                ⬆️ Загрузить
+            </button>
+        </div>
+    </div>
+
+    <!-- ===== 5. НАСТРОЙКИ ===== -->
+    <div class="admin-section">
+        <div class="section-title">⚙️ Настройки</div>
+        <div class="settings-form">
+            <div class="form-group">
+                <label>Время показа блока погоды (секунды)</label>
+                <input type="number" id="weather-duration" value="30" min="5" max="600">
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Широта</label>
+                    <input type="number" id="lat" value="49.95" step="0.0001">
+                </div>
+                <div class="form-group">
+                    <label>Долгота</label>
+                    <input type="number" id="lon" value="82.63" step="0.0001">
+                </div>
+            </div>
+            <div class="form-group">
+                <label>Часовой пояс (IANA)</label>
+                <input type="text" id="timezone" value="Asia/Almaty" placeholder="Asia/Almaty">
+            </div>
+            <button class="btn btn-primary" onclick="saveSettings()">
+                💾 Сохранить настройки
+            </button>
+        </div>
+    </div>
+
+</div><!-- /admin-content -->
+
+<!-- Модальное окно предпросмотра видео -->
+<div class="modal-overlay hidden" id="video-modal" onclick="onModalOverlayClick(event)">
+    <div class="modal-box">
+        <div class="modal-header">
+            <span class="modal-title" id="modal-title">video.mp4</span>
+            <button class="btn btn-secondary" style="padding:4px 10px;font-size:13px;flex-shrink:0"
+                    onclick="closeVideoModal()">✕</button>
+        </div>
+        <video id="modal-player" class="modal-video" controls></video>
+        <div class="modal-rename">
+            <input type="text" id="rename-input" class="rename-input" placeholder="Новое имя файла">
+            <button class="btn btn-accent" onclick="renameVideo()">Переименовать</button>
+        </div>
+    </div>
+</div>
+
+<!-- Toast-уведомление -->
+<div class="toast" id="toast"></div>
+
+<script>
+// ============================================================
+// ПАНЕЛЬ АДМИНИСТРАТОРА — управление билбордом
+// ============================================================
+
+// Глобальный перехватчик fetch — редиректит на /login при 401
+const _origFetch = window.fetch.bind(window);
+window.fetch = async (...args) => {
+    const resp = await _origFetch(...args);
+    if (resp.status === 401) {
+        window.location.href = '/login';
+    }
+    return resp;
+};
+
+// Текущий конфиг и рабочая копия очереди
+let currentConfig = {};
+let queue         = [];
+let dragSrcIndex  = null; // индекс перетаскиваемого элемента
+
+// ----------------------------------------------------------------
+// Выход из системы
+// ----------------------------------------------------------------
+
+async function logout() {
+    await fetch('/api/auth/logout', {method: 'POST'});
+    window.location.href = '/login';
+}
+
+// ----------------------------------------------------------------
+// Уведомления
+// ----------------------------------------------------------------
+
+/**
+ * Показывает всплывающее уведомление (toast).
+ * @param {string} message — текст
+ * @param {'toast-success'|'toast-error'} type — тип (класс CSS)
+ */
+function showToast(message, type = 'toast-success') {
+    const toast = document.getElementById('toast');
+    toast.textContent = message;
+    toast.className   = `toast ${type} show`;
+    setTimeout(() => toast.classList.remove('show'), 3200);
+}
+
+// ----------------------------------------------------------------
+// Загрузка данных с сервера
+// ----------------------------------------------------------------
+
+/**
+ * Загружает конфигурацию с сервера и обновляет все блоки интерфейса.
+ */
+async function loadConfig() {
+    try {
+        const resp    = await fetch('/api/config');
+        currentConfig = await resp.json();
+        queue         = currentConfig.queue ?? [];
+
+        document.getElementById('weather-duration').value = currentConfig.weather_duration ?? 30;
+        document.getElementById('lat').value = currentConfig.location?.lat ?? 49.95;
+        document.getElementById('lon').value = currentConfig.location?.lon ?? 82.63;
+        document.getElementById('timezone').value = currentConfig.timezone ?? 'Asia/Almaty';
+
+        renderQueue();
+        renderQueuePreview();
+    } catch (e) {
+        showToast('Ошибка загрузки конфигурации', 'toast-error');
+    }
+}
+
+/**
+ * Загружает список видеофайлов с сервера и отображает их.
+ */
+async function loadVideos() {
+    try {
+        const resp = await fetch('/api/videos');
+        const data = await resp.json();
+        renderVideoList(data.videos ?? []);
+    } catch (e) {
+        showToast('Ошибка загрузки списка видео', 'toast-error');
+    }
+}
+
+// ----------------------------------------------------------------
+// Рендеринг
+// ----------------------------------------------------------------
+
+/**
+ * Отрисовывает список доступных видеофайлов с кнопками действий.
+ * @param {Array} videos — массив объектов { filename, size_mb }
+ */
+function renderVideoList(videos) {
+    const container = document.getElementById('video-list');
+
+    if (!videos.length) {
+        container.innerHTML = `<div class="empty-state">
+            <div class="empty-icon">📂</div>
+            <div>Нет загруженных видео</div>
+        </div>`;
+        return;
+    }
+
+    container.innerHTML = videos.map(v => `
+        <div class="video-item">
+            <button class="video-thumb-btn" title="Смотреть видео"
+                    onclick="openVideoModal('${v.filename.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}')">🎬</button>
+            <span class="video-name" title="${escHtml(v.filename)}">${escHtml(v.filename)}</span>
+            <span class="video-size">${v.size_mb} МБ</span>
+            <button class="btn btn-secondary"
+                    style="padding:4px 10px;font-size:12px"
+                    title="Переименовать"
+                    onclick="openVideoModal('${v.filename.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}')">
+                ✏️
+            </button>
+            <button class="btn btn-accent"
+                    style="padding:4px 10px;font-size:12px"
+                    onclick="addVideoToQueue('${v.filename.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}')">
+                + В очередь
+            </button>
+            <button class="btn btn-danger"
+                    style="padding:4px 10px;font-size:12px"
+                    onclick="deleteVideo('${v.filename.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}')">
+                🗑️
+            </button>
+        </div>`
+    ).join('');
+}
+
+/**
+ * Отрисовывает список элементов очереди с поддержкой drag-and-drop.
+ */
+function renderQueue() {
+    const container = document.getElementById('queue-list');
+    const dur = currentConfig.weather_duration ?? 30;
+
+    if (!queue.length) {
+        container.innerHTML = `<div class="empty-state">
+            <div class="empty-icon">📋</div>
+            <div>Очередь пуста</div>
+            <div style="font-size:11px">Добавьте видео или блок погоды</div>
+        </div>`;
+        return;
+    }
+
+    container.innerHTML = queue.map((item, idx) => {
+        const isVideo = item.type === 'video';
+        const icon    = isVideo ? '🎬' : '🌤️';
+        const name    = isVideo ? escHtml(item.filename) : `Погода (${dur} сек)`;
+        const type    = isVideo ? 'видео' : 'погода';
+
+        return `
+        <div class="queue-item"
+             draggable="true"
+             data-index="${idx}"
+             ondragstart="onDragStart(event,${idx})"
+             ondragover="onDragOver(event)"
+             ondragleave="onDragLeave(event)"
+             ondrop="onDrop(event,${idx})"
+             ondragend="onDragEnd(event)">
+            <span class="drag-handle">⠿</span>
+            <span class="item-icon">${icon}</span>
+            <span class="item-name">${name}</span>
+            <span class="item-type">${type}</span>
+            <button class="btn btn-danger"
+                    style="padding:3px 8px;font-size:12px;flex-shrink:0"
+                    onclick="removeFromQueue(${idx})">✕</button>
+        </div>`;
+    }).join('');
+}
+
+/**
+ * Отрисовывает горизонтальную полоску превью очереди.
+ */
+function renderQueuePreview() {
+    const container = document.getElementById('queue-preview');
+    const dur = currentConfig.weather_duration ?? 30;
+
+    if (!queue.length) {
+        container.innerHTML = `<div class="empty-state" style="width:100%">
+            <div>Очередь пуста</div>
+        </div>`;
+        return;
+    }
+
+    const parts = [];
+    queue.forEach((item, i) => {
+        const isVideo = item.type === 'video';
+        const icon    = isVideo ? '🎬' : '🌤️';
+        const name    = isVideo ? (item.filename ?? '') : `Погода\n${dur} сек`;
+        const cls     = isVideo ? 'card-video' : 'card-weather';
+
+        parts.push(`
+            <div class="preview-card ${cls}">
+                <div class="card-index">${i + 1}</div>
+                <div class="card-icon">${icon}</div>
+                <div class="card-name" title="${escHtml(item.filename ?? '')}">${escHtml(name)}</div>
+            </div>`);
+
+        if (i < queue.length - 1) {
+            parts.push('<div class="preview-arrow">→</div>');
+        }
+    });
+
+    // Стрелка цикла в конце
+    parts.push('<div class="preview-arrow" title="Повтор по кругу">↺</div>');
+
+    container.innerHTML = parts.join('');
+}
+
+// ----------------------------------------------------------------
+// Управление очередью
+// ----------------------------------------------------------------
+
+/**
+ * Очищает всю очередь после подтверждения.
+ */
+function clearQueue() {
+    if (!queue.length) return;
+    if (!confirm('Очистить всю очередь?')) return;
+    queue = [];
+    renderQueue();
+    renderQueuePreview();
+}
+
+/**
+ * Добавляет видеоэлемент в конец очереди.
+ * @param {string} filename — имя видеофайла
+ */
+function addVideoToQueue(filename) {
+    queue.push({ type: 'video', filename });
+    renderQueue();
+    renderQueuePreview();
+}
+
+/**
+ * Добавляет элемент погоды в конец очереди.
+ */
+function addWeatherToQueue() {
+    queue.push({ type: 'weather' });
+    renderQueue();
+    renderQueuePreview();
+}
+
+/**
+ * Удаляет элемент из очереди по индексу.
+ * @param {number} index — индекс удаляемого элемента
+ */
+function removeFromQueue(index) {
+    queue.splice(index, 1);
+    renderQueue();
+    renderQueuePreview();
+}
+
+// ----------------------------------------------------------------
+// Drag-and-drop (HTML5 API)
+// ----------------------------------------------------------------
+
+/** Начало перетаскивания — запоминаем исходный индекс. */
+function onDragStart(event, index) {
+    dragSrcIndex = index;
+    event.currentTarget.classList.add('dragging');
+    event.dataTransfer.effectAllowed = 'move';
+}
+
+/** Разрешаем drop и подсвечиваем цель. */
+function onDragOver(event) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const target = event.currentTarget;
+    if (parseInt(target.dataset.index) !== dragSrcIndex) {
+        target.classList.add('drag-over');
+    }
+}
+
+/** Убираем подсветку при выходе курсора. */
+function onDragLeave(event) {
+    event.currentTarget.classList.remove('drag-over');
+}
+
+/**
+ * Drop — переставляем элементы в массиве и перерисовываем.
+ * @param {number} targetIndex — индекс целевого элемента
+ */
+function onDrop(event, targetIndex) {
+    event.preventDefault();
+    event.currentTarget.classList.remove('drag-over');
+
+    if (dragSrcIndex === null || dragSrcIndex === targetIndex) return;
+
+    const [moved] = queue.splice(dragSrcIndex, 1);
+    queue.splice(targetIndex, 0, moved);
+    dragSrcIndex = null;
+
+    renderQueue();
+    renderQueuePreview();
+}
+
+/** Конец перетаскивания — убираем все временные стили. */
+function onDragEnd(event) {
+    event.currentTarget.classList.remove('dragging');
+    dragSrcIndex = null;
+    document.querySelectorAll('.queue-item.drag-over').forEach(el => {
+        el.classList.remove('drag-over');
+    });
+}
+
+// ----------------------------------------------------------------
+// Сохранение данных
+// ----------------------------------------------------------------
+
+/**
+ * Отправляет текущую очередь на сервер и сохраняет в config.json.
+ */
+async function saveQueue() {
+    try {
+        const cfg  = { ...currentConfig, queue };
+        const resp = await fetch('/api/config', {
+            method:  'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body:    JSON.stringify(cfg),
+        });
+        if (resp.ok) {
+            currentConfig = cfg;
+            showToast('✅ Очередь сохранена');
+        } else {
+            showToast('Ошибка сохранения очереди', 'toast-error');
+        }
+    } catch (e) {
+        showToast('Ошибка соединения', 'toast-error');
+    }
+}
+
+/**
+ * Сохраняет настройки (длительность погоды, координаты) на сервер.
+ */
+async function saveSettings() {
+    const duration = parseInt(document.getElementById('weather-duration').value, 10) || 30;
+    const lat      = parseFloat(document.getElementById('lat').value) || 49.95;
+    const lon      = parseFloat(document.getElementById('lon').value) || 82.63;
+    const timezone = document.getElementById('timezone').value.trim() || 'Asia/Almaty';
+
+    try {
+        const cfg  = { ...currentConfig, weather_duration: duration, location: { lat, lon }, timezone, queue };
+        const resp = await fetch('/api/config', {
+            method:  'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body:    JSON.stringify(cfg),
+        });
+        if (resp.ok) {
+            currentConfig = cfg;
+            showToast('✅ Настройки сохранены');
+            renderQueue();        // обновляем отображение длительности погоды
+            renderQueuePreview();
+        } else {
+            showToast('Ошибка сохранения настроек', 'toast-error');
+        }
+    } catch (e) {
+        showToast('Ошибка соединения', 'toast-error');
+    }
+}
+
+// ----------------------------------------------------------------
+// Загрузка видео
+// ----------------------------------------------------------------
+
+/**
+ * Обрабатывает выбор файла — обновляет метку и активирует кнопку загрузки.
+ * @param {HTMLInputElement} input
+ */
+function handleFileSelect(input) {
+    const label = document.getElementById('file-label');
+    const btn   = document.getElementById('upload-btn');
+
+    if (input.files?.[0]) {
+        label.textContent = `📄 ${input.files[0].name}`;
+        label.classList.add('has-file');
+        btn.disabled = false;
+    } else {
+        label.textContent = '📁 Выберите MP4-файл для загрузки';
+        label.classList.remove('has-file');
+        btn.disabled = true;
+    }
+}
+
+/**
+ * Загружает выбранный файл на сервер через XMLHttpRequest (с прогресс-баром).
+ */
+function uploadVideo() {
+    const input = document.getElementById('file-input');
+    if (!input.files?.[0]) return;
+
+    const file        = input.files[0];
+    const formData    = new FormData();
+    formData.append('file', file);
+
+    const progressEl  = document.getElementById('upload-progress');
+    const progressBar = document.getElementById('upload-progress-bar');
+    const btn         = document.getElementById('upload-btn');
+
+    btn.disabled = true;
+    progressEl.classList.add('active');
+
+    const xhr = new XMLHttpRequest();
+
+    // Обновляем прогресс-бар
+    xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+            progressBar.style.width = `${Math.round((e.loaded / e.total) * 100)}%`;
+        }
+    };
+
+    xhr.onload = () => {
+        progressEl.classList.remove('active');
+        progressBar.style.width = '0%';
+
+        if (xhr.status === 200) {
+            showToast(`✅ Файл «${file.name}» загружен`);
+            // Сброс формы
+            input.value = '';
+            const label = document.getElementById('file-label');
+            label.textContent = '📁 Выберите MP4-файл для загрузки';
+            label.classList.remove('has-file');
+            loadVideos(); // Обновляем список файлов
+        } else {
+            const detail = tryParseError(xhr.responseText);
+            showToast(`Ошибка: ${detail}`, 'toast-error');
+            btn.disabled = false;
+        }
+    };
+
+    xhr.onerror = () => {
+        progressEl.classList.remove('active');
+        showToast('Ошибка соединения при загрузке', 'toast-error');
+        btn.disabled = false;
+    };
+
+    xhr.open('POST', '/api/upload');
+    xhr.send(formData);
+}
+
+/**
+ * Удаляет видеофайл с сервера после подтверждения пользователя.
+ * @param {string} filename — имя удаляемого файла
+ */
+async function deleteVideo(filename) {
+    if (!confirm(`Удалить файл «${filename}»?`)) return;
+
+    try {
+        const resp = await fetch(`/api/video/${encodeURIComponent(filename)}`, { method: 'DELETE' });
+        if (resp.ok) {
+            showToast(`🗑️ Файл «${filename}» удалён`);
+            loadVideos();
+        } else {
+            showToast('Ошибка при удалении файла', 'toast-error');
+        }
+    } catch (e) {
+        showToast('Ошибка соединения', 'toast-error');
+    }
+}
+
+// ----------------------------------------------------------------
+// Утилиты
+// ----------------------------------------------------------------
+
+/**
+ * Экранирует HTML-символы для безопасной вставки строк через innerHTML.
+ * @param {string} str
+ * @returns {string}
+ */
+function escHtml(str) {
+    if (!str) return '';
+    return str
+        .replace(/&/g,  '&amp;')
+        .replace(/</g,  '&lt;')
+        .replace(/>/g,  '&gt;')
+        .replace(/"/g,  '&quot;')
+        .replace(/\n/g, '<br>');
+}
+
+/**
+ * Пытается извлечь сообщение об ошибке из JSON-ответа сервера.
+ * @param {string} text — тело ответа
+ * @returns {string}
+ */
+function tryParseError(text) {
+    try { return JSON.parse(text)?.detail ?? 'Неизвестная ошибка'; }
+    catch { return 'Неизвестная ошибка'; }
+}
+
+// ----------------------------------------------------------------
+// Модальное окно предпросмотра и переименования видео
+// ----------------------------------------------------------------
+
+/** Текущий файл открытый в модалке */
+let modalFilename = null;
+
+/**
+ * Открывает модальное окно с плеером и формой переименования.
+ * @param {string} filename
+ */
+function openVideoModal(filename) {
+    modalFilename = filename;
+    document.getElementById('modal-title').textContent = filename;
+    document.getElementById('rename-input').value = filename;
+    const player = document.getElementById('modal-player');
+    player.src = `/media/videos/${encodeURIComponent(filename)}`;
+    document.getElementById('video-modal').classList.remove('hidden');
+}
+
+/**
+ * Закрывает модальное окно и останавливает воспроизведение.
+ */
+function closeVideoModal() {
+    const player = document.getElementById('modal-player');
+    player.pause();
+    player.src = '';
+    document.getElementById('video-modal').classList.add('hidden');
+    modalFilename = null;
+}
+
+/**
+ * Закрывает модалку при клике на затемнённый оверлей (не на само окно).
+ */
+function onModalOverlayClick(event) {
+    if (event.target === document.getElementById('video-modal')) closeVideoModal();
+}
+
+/**
+ * Отправляет запрос на переименование текущего файла.
+ */
+async function renameVideo() {
+    if (!modalFilename) return;
+    const newName = document.getElementById('rename-input').value.trim();
+    if (!newName || newName === modalFilename) return;
+
+    try {
+        const resp = await fetch(`/api/video/${encodeURIComponent(modalFilename)}`, {
+            method:  'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body:    JSON.stringify({ new_name: newName }),
+        });
+        if (resp.ok) {
+            showToast(`✅ Переименовано в «${escHtml(newName)}»`);
+            closeVideoModal();
+            loadVideos();
+            loadConfig(); // обновляем очередь если в ней было старое имя
+        } else {
+            const err = await resp.json();
+            showToast(`Ошибка: ${err.detail}`, 'toast-error');
+        }
+    } catch (e) {
+        showToast('Ошибка соединения', 'toast-error');
+    }
+}
+
+// ----------------------------------------------------------------
+// Инициализация
+// ----------------------------------------------------------------
+
+document.addEventListener('DOMContentLoaded', () => {
+    loadConfig();
+    loadVideos();
+});
+</script>
+</body>
+</html>

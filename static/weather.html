@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=1152, initial-scale=1.0">
+    <title>Погода</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@700&display=swap" rel="stylesheet">
+    <script>
+    /* Определяем onIconError до загрузки DOM чтобы onerror на img работал сразу */
+    function onIconError(img) {
+        if (!img.dataset.errCount) img.dataset.errCount = '0';
+        const n = parseInt(img.dataset.errCount, 10);
+        img.dataset.errCount = String(n + 1);
+        if (n === 0 && img.src.endsWith('.gif')) {
+            img.src = img.src.replace(/\.gif$/, '.svg');
+        } else {
+            img.style.visibility = 'hidden';
+        }
+    }
+    </script>
+    <style>
+        /* ================================================================
+           Сброс и базовые стили
+           ================================================================ */
+        *, *::before, *::after {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #000;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Inter', sans-serif;
+            font-weight: 700;
+        }
+
+        /* ================================================================
+           Canvas — основной контейнер 1152×576
+           ================================================================ */
+        /* Canvas масштабируется через JS-трансформ под любой экран */
+        .canvas {
+            width: 1152px;
+            height: 576px;
+            overflow: hidden;
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: row;
+            padding: 0 36px;
+            gap: 0;
+            position: relative;
+        }
+
+        /* ================================================================
+           Темы — переключаются по времени суток
+           ================================================================ */
+
+        /* День: 06:00–20:00 */
+        .theme-light {
+            background: linear-gradient(112.34deg, #C3C3C3 -2.43%, #EFEFEF 42.62%, #C3C3C3 100.74%);
+            --color-text:    #1A1A1A;
+            --color-temp:    #1A1A1A;
+            --color-divider: rgba(0, 0, 0, 0.15);
+        }
+
+        /* Ночь: 20:00–06:00 */
+        .theme-night {
+            background: linear-gradient(135.28deg, #1D1D1D -10.61%, #060606 55.28%, #1D1D1D 99.72%);
+            --color-text:    #EFEFEF;
+            --color-temp:    #FFD500;
+            --color-divider: rgba(255, 255, 255, 0.15);
+        }
+
+        /* ================================================================
+           Колонки
+           ================================================================ */
+        .column {
+            width: 528px;
+            height: 576px;
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 10px 20px;
+            gap: 20px;
+        }
+
+        /* Горизонтальный разделитель между блоками */
+        .divider {
+            width: 470px;
+            height: 1px;
+            flex-shrink: 0;
+            background: var(--color-divider);
+        }
+
+        /* ================================================================
+           ЛЕВАЯ КОЛОНКА — время/дата + текущая погода
+           ================================================================ */
+
+        /* Блок часов и даты */
+        .block-datetime {
+            height: 223px;
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 10px;
+        }
+
+        .time {
+            font-size: 128px;
+            line-height: 155px;
+            color: var(--color-text);
+            margin-bottom: -20px;
+        }
+
+        .date {
+            font-size: 40px;
+            line-height: 48px;
+            color: var(--color-text);
+        }
+
+        /* Блок текущей погоды */
+        .block-current {
+            height: 243px;
+            width: 100%;
+            display: flex;
+            flex-direction: row;
+            justify-content: center;
+            align-items: center;
+            padding: 10px;
+            gap: 16px;
+        }
+
+        /* GIF-иконка текущей погоды */
+        .current-icon {
+            width: 160px;
+            height: 112px;
+            object-fit: contain;
+            flex-shrink: 0;
+        }
+
+        /* Температура и описание справа от иконки */
+        .current-info {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .current-temp {
+            font-size: 128px;
+            line-height: 155px;
+            color: var(--color-temp);
+        }
+
+        .current-desc {
+            font-size: 48px;
+            line-height: 58px;
+            color: var(--color-text);
+            margin-top: -10px;
+        }
+
+        /* ================================================================
+           ПРАВАЯ КОЛОНКА — прогноз + валюты
+           ================================================================ */
+
+        /* Блок прогноза через 3 часа */
+        .block-forecast {
+            height: 243px;
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 10px;
+        }
+
+        .forecast-title {
+            font-size: 36px;
+            line-height: 1.2;
+            color: var(--color-text);
+            padding: 25px 0;
+        }
+
+        .forecast-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 16px;
+        }
+
+        /* GIF-иконка прогноза */
+        .forecast-icon {
+            width: 150px;
+            height: 150px;
+            object-fit: contain;
+        }
+
+        .forecast-info {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .forecast-temp {
+            font-size: 96px;
+            line-height: 116px;
+            color: var(--color-temp);
+            margin-bottom: -10px;
+        }
+
+        .forecast-desc {
+            font-size: 48px;
+            line-height: 58px;
+            color: var(--color-text);
+        }
+
+        /* Блок курсов валют */
+        .block-currencies {
+            height: 200px;
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 10px;
+        }
+
+        /* Таблица валют */
+        .currency-table {
+            width: 433px;
+            height: 180px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .currency-row {
+            height: 60px;
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+        }
+
+        /* Код валюты — левая ячейка */
+        .currency-code {
+            width: 216.5px;
+            font-size: 36px;
+            line-height: 44px;
+            color: var(--color-text);
+        }
+
+        /* Курс в тенге — правая ячейка */
+        .currency-rate {
+            width: 216.5px;
+            font-size: 36px;
+            line-height: 44px;
+            color: var(--color-text);
+        }
+
+        /* ================================================================
+           Индикатор отсутствия соединения (мелкий, в углу)
+           ================================================================ */
+        .conn-error {
+            position: absolute;
+            bottom: 8px;
+            right: 14px;
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--color-text);
+            opacity: 0.5;
+            display: none;
+        }
+        .conn-error.visible { display: block; }
+    </style>
+</head>
+<body>
+
+<div class="canvas theme-night" id="canvas">
+
+    <!-- ==================== ЛЕВАЯ КОЛОНКА ==================== -->
+    <div class="column">
+
+        <!-- Блок: время и дата -->
+        <div class="block-datetime">
+            <div class="time" id="clock">--:--</div>
+            <div class="date" id="date-display">--</div>
+        </div>
+
+        <!-- Разделитель -->
+        <div class="divider"></div>
+
+        <!-- Блок: текущая погода -->
+        <div class="block-current">
+            <img id="current-icon"
+                 class="current-icon"
+                 src="/static/weather-icons/clear-day.gif"
+                 alt="погода"
+                 onerror="onIconError(this)">
+            <div class="current-info">
+                <div class="current-temp" id="current-temp">--°C</div>
+                <div class="current-desc" id="current-desc">--</div>
+            </div>
+        </div>
+
+    </div><!-- /левая колонка -->
+
+    <!-- ==================== ПРАВАЯ КОЛОНКА ==================== -->
+    <div class="column">
+
+        <!-- Блок: прогноз через 3 часа -->
+        <div class="block-forecast">
+            <div class="forecast-title">Через 3 часа</div>
+            <div class="forecast-row">
+                <img id="forecast-icon"
+                     class="forecast-icon"
+                     src="/static/weather-icons/clear-day.gif"
+                     alt="прогноз"
+                     onerror="onIconError(this)">
+                <div class="forecast-info">
+                    <div class="forecast-temp" id="forecast-temp">--°C</div>
+                    <div class="forecast-desc" id="forecast-desc">--</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Разделитель -->
+        <div class="divider"></div>
+
+        <!-- Блок: курсы валют -->
+        <div class="block-currencies">
+            <div class="currency-table">
+                <div class="currency-row">
+                    <div class="currency-code">USD</div>
+                    <div class="currency-rate" id="rate-USD">—</div>
+                </div>
+                <div class="currency-row">
+                    <div class="currency-code">EUR</div>
+                    <div class="currency-rate" id="rate-EUR">—</div>
+                </div>
+                <div class="currency-row">
+                    <div class="currency-code">RUB</div>
+                    <div class="currency-rate" id="rate-RUB">—</div>
+                </div>
+            </div>
+        </div>
+
+    </div><!-- /правая колонка -->
+
+    <!-- Индикатор ошибки соединения -->
+    <div class="conn-error" id="conn-error">Нет соединения</div>
+
+</div><!-- /canvas -->
+
+<script>
+// ============================================================
+// ЭКРАН ПОГОДЫ — автономный модуль (weather.html)
+// ============================================================
+
+// ---- Маппинг WMO-кодов → GIF-иконка + русское название ----
+const WMO_MAP = {
+    0:  { gif: 'clear',          label: 'Ясно'            },
+    1:  { gif: 'clear',          label: 'Ясно'            },
+    2:  { gif: 'partly-cloudy',  label: 'Переменно'       },
+    3:  { gif: 'cloudy',         label: 'Облачно'         },
+    45: { gif: 'fog',            label: 'Туман'           },
+    48: { gif: 'fog',            label: 'Изморозь'        },
+    51: { gif: 'drizzle',        label: 'Морось'          },
+    53: { gif: 'drizzle',        label: 'Морось'          },
+    55: { gif: 'drizzle',        label: 'Сильная морось'  },
+    61: { gif: 'rain',           label: 'Дождь'           },
+    63: { gif: 'rain',           label: 'Дождь'           },
+    65: { gif: 'rain',           label: 'Ливень'          },
+    71: { gif: 'snow',           label: 'Снег'            },
+    73: { gif: 'snow',           label: 'Снег'            },
+    75: { gif: 'snow',           label: 'Метель'          },
+    80: { gif: 'rain',           label: 'Ливень'          },
+    85: { gif: 'snow',           label: 'Снегопад'        },
+    95: { gif: 'thunderstorm',   label: 'Гроза'           },
+    99: { gif: 'thunderstorm',   label: 'Гроза с градом'  },
+};
+
+// Координаты и часовой пояс для запроса погоды (загружаются из /api/config)
+let weatherCoords = { lat: 49.95, lon: 82.63, timezone: 'Asia/Almaty' };
+
+// Кэш последних успешных данных погоды
+let weatherCache  = null;
+// Кэш последних успешных курсов валют
+let currencyCache = {};
+
+// ----------------------------------------------------------------
+// Утилиты иконок
+// ----------------------------------------------------------------
+
+/**
+ * Возвращает путь к GIF-иконке погоды.
+ * Для 'clear' и 'partly-cloudy' учитывает день (06–20) и ночь.
+ * @param {number} code — WMO weather code
+ * @param {number} hour — час (0–23)
+ * @returns {string} URL вида '/static/weather-icons/clear-day.gif'
+ */
+function getIconSrc(code, hour) {
+    const info  = WMO_MAP[code] ?? { gif: 'wind', label: 'Переменно' };
+    const isDay = hour >= 6 && hour < 20;
+    let gif     = info.gif;
+    if (gif === 'clear')        gif = isDay ? 'clear-day'         : 'clear-night';
+    if (gif === 'partly-cloudy') gif = isDay ? 'partly-cloudy-day' : 'partly-cloudy-night';
+    return `/static/weather-icons/${gif}.gif`;
+}
+
+/**
+ * Возвращает русское название погоды по WMO-коду.
+ * @param {number} code — WMO weather code
+ * @returns {string}
+ */
+function getLabel(code) {
+    return (WMO_MAP[code] ?? { label: 'Переменно' }).label;
+}
+
+/**
+ * Fallback для иконок: сначала пробует .svg → затем .gif → скрывает.
+ * Вызывается через onerror на тегах <img>.
+ * @param {HTMLImageElement} img
+ */
+function onIconError(img) {
+    if (!img.dataset.errCount) img.dataset.errCount = '0';
+    const n = parseInt(img.dataset.errCount, 10);
+    img.dataset.errCount = String(n + 1);
+
+    if (n === 0 && img.src.endsWith('.gif')) {
+        // Пробуем SVG-вариант с тем же именем
+        img.src = img.src.replace(/\.gif$/, '.svg');
+    } else {
+        // Ничего нет — скрываем иконку
+        img.style.visibility = 'hidden';
+    }
+}
+
+// ----------------------------------------------------------------
+// Часы и дата
+// ----------------------------------------------------------------
+
+/**
+ * Обновляет время и дату на экране (вызывается каждую секунду).
+ * Время: HH:MM (24ч).
+ * Дата: «Четверг, 19 февраля» — без года, первая буква заглавная.
+ */
+function updateClock() {
+    const now = new Date();
+    const hh  = String(now.getHours()).padStart(2, '0');
+    const mm  = String(now.getMinutes()).padStart(2, '0');
+    document.getElementById('clock').textContent = `${hh}:${mm}`;
+
+    // Русская локаль: день недели + число + месяц, без года
+    let dateStr = now.toLocaleDateString('ru-RU', {
+        weekday: 'long',
+        day:     'numeric',
+        month:   'long',
+    });
+    // Первая буква заглавная
+    dateStr = dateStr.charAt(0).toUpperCase() + dateStr.slice(1);
+    document.getElementById('date-display').textContent = dateStr;
+}
+
+// ----------------------------------------------------------------
+// Тема (день / ночь)
+// ----------------------------------------------------------------
+
+/**
+ * Переключает класс темы на canvas.
+ * День 06:00–20:00 → .theme-light, иначе → .theme-night.
+ * Проверяется каждую минуту через setInterval.
+ */
+function checkTheme() {
+    const hour   = new Date().getHours();
+    const canvas = document.getElementById('canvas');
+    const isDay  = hour >= 6 && hour < 20;
+    canvas.classList.toggle('theme-light', isDay);
+    canvas.classList.toggle('theme-night', !isDay);
+}
+
+// ----------------------------------------------------------------
+// Погода (Open-Meteo)
+// ----------------------------------------------------------------
+
+/**
+ * Запрашивает данные погоды у Open-Meteo API.
+ * При успехе обновляет кэш и вызывает renderWeather().
+ * При ошибке — показывает последние кэшированные данные + индикатор «Нет соединения».
+ */
+async function fetchWeather() {
+    const { lat, lon, timezone } = weatherCoords;
+    const url = 'https://api.open-meteo.com/v1/forecast'
+        + `?latitude=${lat}&longitude=${lon}`
+        + '&current=temperature_2m,weathercode'
+        + '&hourly=temperature_2m,weathercode'
+        + `&timezone=${encodeURIComponent(timezone)}`;
+    try {
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        weatherCache = await resp.json();
+        document.getElementById('conn-error').classList.remove('visible');
+        renderWeather();
+    } catch (e) {
+        console.error('Ошибка погоды:', e);
+        document.getElementById('conn-error').classList.add('visible');
+        // Отображаем кэш если есть
+        if (weatherCache) renderWeather();
+    }
+}
+
+/**
+ * Отображает текущую погоду и прогноз через 3 часа из кэша.
+ * Форматирует температуру со знаком: «-16°C», «+5°C», «0°C».
+ */
+function renderWeather() {
+    if (!weatherCache?.current) return;
+
+    const cur    = weatherCache.current;
+    const hour   = new Date().getHours();
+    const hourly = weatherCache.hourly;
+
+    // --- Текущая погода ---
+    const t    = Math.round(cur.temperature_2m);
+    const tStr = t > 0 ? `+${t}°C` : `${t}°C`;   // 0 → «0°C» без знака
+    document.getElementById('current-temp').textContent = tStr;
+    document.getElementById('current-desc').textContent = getLabel(cur.weathercode);
+
+    const cIcon = document.getElementById('current-icon');
+    cIcon.style.visibility  = 'visible';
+    cIcon.dataset.errCount  = '0';
+    cIcon.src = getIconSrc(cur.weathercode, hour);
+
+    // --- Прогноз через 3 часа ---
+    if (hourly?.temperature_2m) {
+        const fIdx  = hour + 3;   // индекс в hourly-массиве = текущий час + 3
+        const fHour = (hour + 3) % 24;
+        const ft    = Math.round(hourly.temperature_2m[fIdx] ?? 0);
+        const fCode = hourly.weathercode[fIdx] ?? 0;
+        const fStr  = ft > 0 ? `+${ft}°C` : `${ft}°C`;
+
+        document.getElementById('forecast-temp').textContent = fStr;
+        document.getElementById('forecast-desc').textContent = getLabel(fCode);
+
+        const fIcon = document.getElementById('forecast-icon');
+        fIcon.style.visibility  = 'visible';
+        fIcon.dataset.errCount  = '0';
+        fIcon.src = getIconSrc(fCode, fHour);
+    }
+}
+
+// ----------------------------------------------------------------
+// Курсы валют (НБК)
+// ----------------------------------------------------------------
+
+/**
+ * Загружает курсы валют через серверный прокси /api/currencies.
+ * Прокси обходит CORS-ограничения браузера на запросы к nationalbank.kz.
+ * При ошибке показывает последние кэшированные значения или «—».
+ */
+async function fetchCurrencies() {
+    try {
+        const resp = await fetch('/api/currencies');
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        // Обновляем кэш только теми валютами, что пришли
+        Object.assign(currencyCache, data.rates ?? {});
+    } catch (e) {
+        console.error('Ошибка курсов валют:', e);
+        // Продолжаем с кэшированными данными
+    }
+    renderCurrencies();
+}
+
+/**
+ * Выводит курсы валют на экран из кэша.
+ * Показывает «—» для отсутствующих значений.
+ */
+function renderCurrencies() {
+    ['USD', 'EUR', 'RUB'].forEach(code => {
+        const el   = document.getElementById(`rate-${code}`);
+        if (!el) return;
+        const rate = currencyCache[code];
+        el.textContent = rate != null ? `${rate.toFixed(2)}₸` : '—';
+    });
+}
+
+// ----------------------------------------------------------------
+// Масштабирование под размер экрана
+// ----------------------------------------------------------------
+
+/**
+ * Масштабирует canvas пропорционально, чтобы заполнить весь viewport.
+ * Использует Math.min → letterbox (без обрезки).
+ * Вызывается при загрузке и при изменении размера окна.
+ */
+function scaleToViewport() {
+    const s = Math.min(window.innerWidth / 1152, window.innerHeight / 576);
+    const canvas = document.getElementById('canvas');
+    canvas.style.transform       = `scale(${s})`;
+    canvas.style.transformOrigin = 'center center';
+}
+
+// ----------------------------------------------------------------
+// Инициализация
+// ----------------------------------------------------------------
+
+/**
+ * Точка входа — запускает все модули и таймеры обновления.
+ * Порядок: конфиг → масштаб → часы → тема → погода → валюты.
+ */
+async function init() {
+    // 0. Загружаем конфиг для получения координат местоположения
+    try {
+        const resp = await fetch('/api/config');
+        if (resp.ok) {
+            const cfg = await resp.json();
+            if (cfg.location?.lat != null && cfg.location?.lon != null) {
+                weatherCoords = {
+                    lat:      cfg.location.lat,
+                    lon:      cfg.location.lon,
+                    timezone: cfg.timezone ?? 'Asia/Almaty',
+                };
+            }
+        }
+    } catch (e) {
+        console.error('Не удалось загрузить конфиг, используются координаты по умолчанию:', e);
+    }
+
+    // 1. Масштабирование — сразу и при ресайзе
+    scaleToViewport();
+    window.addEventListener('resize', scaleToViewport);
+
+    // 2. Часы — каждую секунду
+    updateClock();
+    setInterval(updateClock, 1_000);
+
+    // 3. Тема — каждую минуту
+    checkTheme();
+    setInterval(checkTheme, 60_000);
+
+    // 4. Погода — сразу и каждые 10 минут
+    fetchWeather();
+    setInterval(fetchWeather, 600_000);
+
+    // 5. Валюты — сразу и каждые 30 минут
+    fetchCurrencies();
+    setInterval(fetchCurrencies, 1_800_000);
+}
+
+window.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>

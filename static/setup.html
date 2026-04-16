@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Настройка — Билборд</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <style>
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: #0f1117;
+            padding: 24px;
+        }
+        .setup-card {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 16px;
+            padding: 40px;
+            width: 420px;
+        }
+        .setup-title {
+            font-size: 22px;
+            font-weight: 600;
+            color: #e2e8f0;
+            text-align: center;
+            margin-bottom: 6px;
+        }
+        .setup-subtitle {
+            font-size: 13px;
+            color: #8b949e;
+            text-align: center;
+            margin-bottom: 28px;
+        }
+        .qr-block {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+            padding: 20px;
+            background: #21262d;
+            border-radius: 12px;
+            border: 1px solid #30363d;
+            margin-bottom: 20px;
+        }
+        .qr-block img {
+            width: 180px;
+            height: 180px;
+            border-radius: 8px;
+            background: #fff;
+            padding: 4px;
+        }
+        .qr-hint {
+            font-size: 12px;
+            color: #8b949e;
+            text-align: center;
+        }
+        .setup-form {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+        .error-msg {
+            padding: 10px 14px;
+            background: rgba(218, 54, 51, 0.15);
+            border: 1px solid #da3633;
+            border-radius: 8px;
+            font-size: 13px;
+            color: #f85149;
+            display: none;
+        }
+        .error-msg.show { display: block; }
+        .totp-input {
+            text-align: center;
+            font-size: 28px;
+            letter-spacing: 8px;
+            font-weight: 300;
+        }
+        .divider {
+            border: none;
+            border-top: 1px solid #30363d;
+            margin: 4px 0;
+        }
+    </style>
+</head>
+<body class="admin">
+
+<div class="setup-card">
+    <div class="setup-title">🔒 Настройка доступа</div>
+    <div class="setup-subtitle">Первичная настройка — выполняется один раз</div>
+
+    <!-- QR-код для сканирования в Authenticator -->
+    <div class="qr-block">
+        <div id="qr-loading" style="color:#8b949e;font-size:13px">⏳ Генерация QR-кода…</div>
+        <img id="qr-img" style="display:none" alt="TOTP QR-код">
+        <div class="qr-hint">Отсканируйте QR-код в Google Authenticator или Authy</div>
+    </div>
+
+    <div class="setup-form">
+        <div class="error-msg" id="err-setup"></div>
+
+        <div class="form-group">
+            <label>Пароль администратора</label>
+            <input type="password" id="password" placeholder="Минимум 8 символов">
+        </div>
+        <div class="form-group">
+            <label>Подтверждение пароля</label>
+            <input type="password" id="password2" placeholder="Повторите пароль">
+        </div>
+
+        <hr class="divider">
+
+        <div class="form-group">
+            <label>Код подтверждения TOTP</label>
+            <input type="text" id="totp-code" inputmode="numeric" maxlength="6"
+                   placeholder="000000" class="totp-input"
+                   oninput="this.value=this.value.replace(/\D/g,'')"
+                   onkeydown="if(event.key==='Enter') submitSetup()">
+        </div>
+
+        <button class="btn btn-primary" style="width:100%" onclick="submitSetup()" id="btn-setup">
+            ✅ Завершить настройку
+        </button>
+    </div>
+</div>
+
+<script>
+// Загружаем QR-код при открытии страницы
+async function loadQR() {
+    try {
+        const resp = await fetch('/api/auth/setup');
+        const data = await resp.json();
+        if (resp.ok && data.qr) {
+            document.getElementById('qr-loading').style.display = 'none';
+            const img = document.getElementById('qr-img');
+            img.src = data.qr;
+            img.style.display = 'block';
+        } else {
+            document.getElementById('qr-loading').textContent = data.detail ?? 'Ошибка генерации QR';
+        }
+    } catch (e) {
+        document.getElementById('qr-loading').textContent = 'Ошибка загрузки QR-кода';
+    }
+}
+
+async function submitSetup() {
+    const password  = document.getElementById('password').value;
+    const password2 = document.getElementById('password2').value;
+    const totpCode  = document.getElementById('totp-code').value;
+    const errEl     = document.getElementById('err-setup');
+    const btn       = document.getElementById('btn-setup');
+
+    errEl.classList.remove('show');
+
+    if (password.length < 8) {
+        errEl.textContent = 'Пароль должен быть не менее 8 символов';
+        return errEl.classList.add('show');
+    }
+    if (password !== password2) {
+        errEl.textContent = 'Пароли не совпадают';
+        return errEl.classList.add('show');
+    }
+    if (totpCode.length !== 6) {
+        errEl.textContent = 'Введите 6-значный код из приложения для подтверждения';
+        return errEl.classList.add('show');
+    }
+
+    btn.disabled = true;
+
+    try {
+        const resp = await fetch('/api/auth/setup', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({password, totp_code: totpCode}),
+        });
+        const data = await resp.json();
+
+        if (resp.ok) {
+            window.location.href = '/login';
+        } else {
+            errEl.textContent = data.detail ?? 'Ошибка';
+            errEl.classList.add('show');
+            btn.disabled = false;
+        }
+    } catch (e) {
+        errEl.textContent = 'Ошибка соединения';
+        errEl.classList.add('show');
+        btn.disabled = false;
+    }
+}
+
+loadQR();
+document.getElementById('password').focus();
+</script>
+</body>
+</html>

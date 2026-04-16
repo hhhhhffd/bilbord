@@ -1,0 +1,21 @@
+{
+  "queue": [
+    {
+      "type": "weather"
+    },
+    {
+      "type": "video",
+      "filename": "101699-video-720.mp4"
+    },
+    {
+      "type": "video",
+      "filename": "101707-video-720.mp4"
+    }
+  ],
+  "weather_duration": 5,
+  "location": {
+    "lat": 49.95,
+    "lon": 82.63
+  },
+  "timezone": "Asia/Almaty"
+}
